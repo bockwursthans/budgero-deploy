@@ -1,0 +1,193 @@
+# Builds the self-host image from the latest Budgero release with the fork's
+# feature branches merged in, tests it like upstream CI plus the end-to-end
+# tests, and publishes it to ghcr.io. Nothing is published unless every step
+# passes; a server picks the image up on its own (it never gets access here).
+name: build
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and publish even if base and feature branches are unchanged
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+env:
+  SOURCE_DIR: source
+  E2E_DIR: e2e
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Read deploy.json
+        id: config
+        run: |
+          {
+            echo "image=$(jq -r '.image' deploy.json)"
+            echo "channel=$(jq -r '.channel' deploy.json)"
+            echo "e2e=$(jq -r '.e2e' deploy.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Compose the source (release + feature branches)
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/compose-source.sh deploy.json "$SOURCE_DIR"
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Skip when this combination was built already
+        id: existing
+        env:
+          TAG: ${{ steps.config.outputs.image }}:${{ steps.source.outputs.base }}-${{ steps.source.outputs.key }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" != "true" ] && docker manifest inspect "$TAG" > /dev/null 2>&1; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+            echo "Already published: $TAG" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        if: steps.existing.outputs.built != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ${{ env.SOURCE_DIR }}/package.json
+
+      - name: Setup Node.js
+        if: steps.existing.outputs.built != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ${{ env.SOURCE_DIR }}/pnpm-lock.yaml
+
+      - name: Setup Go
+        if: steps.existing.outputs.built != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ env.SOURCE_DIR }}/packages/server/go.mod
+          cache-dependency-path: ${{ env.SOURCE_DIR }}/packages/server/go.sum
+
+      # The same gates as upstream CI (.github/workflows/ci.yml).
+      - name: Install, build, type-check, lint and test
+        if: steps.existing.outputs.built != 'true'
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:core
+          pnpm run build:runtime
+          pnpm run type-check:all
+          pnpm run lint:core
+          pnpm run lint:runtime
+          pnpm run lint:app
+          pnpm run i18n:check
+          pnpm run test:core
+          pnpm --dir packages/runtime run test
+          pnpm run test:app
+
+      - name: Test the server
+        if: steps.existing.outputs.built != 'true'
+        working-directory: ${{ env.SOURCE_DIR }}/packages/server
+        run: go test ./...
+
+      - name: Build the self-host binary for the end-to-end tests
+        if: steps.existing.outputs.built != 'true'
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          VITE_SELF_HOSTABLE=true pnpm --filter @budgero/app exec vite build --config vite.config.ts
+          rm -rf packages/server/dist
+          cp -R packages/app/dist packages/server/dist
+          (cd packages/server && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/budgero" ./cmd/selfhost)
+          rm -rf packages/server/dist
+
+      - name: Checkout the end-to-end tests
+        if: steps.existing.outputs.built != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.config.outputs.e2e }}
+          path: ${{ env.E2E_DIR }}
+
+      - name: End-to-end tests
+        if: steps.existing.outputs.built != 'true'
+        working-directory: ${{ env.E2E_DIR }}
+        env:
+          BUDGERO_E2E_BINARY: ${{ runner.temp }}/budgero
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Keep the end-to-end results
+        if: failure() && steps.existing.outputs.built != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            ${{ env.E2E_DIR }}/test-results
+            ${{ env.E2E_DIR }}/logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Setup Docker Buildx
+        if: steps.existing.outputs.built != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and publish the image
+        if: steps.existing.outputs.built != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.SOURCE_DIR }}
+          file: ${{ env.SOURCE_DIR }}/selfhost.Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            APP_BUILD_SHA=${{ steps.source.outputs.source_short }}
+          tags: |
+            ${{ steps.config.outputs.image }}:${{ steps.config.outputs.channel }}
+            ${{ steps.config.outputs.image }}:${{ steps.source.outputs.base }}-${{ steps.source.outputs.key }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.source_sha }}
+            org.opencontainers.image.version=${{ steps.source.outputs.base }}-${{ steps.source.outputs.key }}
+            org.opencontainers.image.description=Budgero ${{ steps.source.outputs.base }} with ${{ steps.source.outputs.features }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        if: steps.existing.outputs.built != 'true'
+        env:
+          IMAGE: ${{ steps.config.outputs.image }}
+          CHANNEL: ${{ steps.config.outputs.channel }}
+          BASE: ${{ steps.source.outputs.base }}
+          KEY: ${{ steps.source.outputs.key }}
+          FEATURES: ${{ steps.source.outputs.features }}
+        run: |
+          {
+            echo "### Published"
+            echo "- \`$IMAGE:$CHANNEL\` and \`$IMAGE:$BASE-$KEY\`"
+            echo "- Base: \`$BASE\`"
+            for feature in $FEATURES; do echo "- Merged: \`$feature\`"; done
+          } >> "$GITHUB_STEP_SUMMARY"

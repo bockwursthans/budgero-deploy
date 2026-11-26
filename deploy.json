@@ -1,0 +1,9 @@
+{
+  "upstream": "tombadilo-bombadilo/budgero",
+  "base": "latest-release",
+  "fork": "bockwursthans/budgero",
+  "features": ["feat/household-settlement-pr", "feat/quick-transaction-entry"],
+  "e2e": "bockwursthans/budgero-e2e",
+  "image": "ghcr.io/bockwursthans/budgero",
+  "channel": "deploy"
+}
