@@ -38,7 +38,7 @@ The image labels record the base, the merged branches with their commits, and th
 ## Operations
 
 - GitHub disables scheduled workflows after 60 days without activity in the repository. Re-enable it under Actions, or push a commit.
-- The first published package is private. Make it public once under the package's settings (Package settings → Change visibility), and link it to this repository there.
+- The package is published by this repository's workflow, so it is linked to it and inherits its public visibility. Anyone can pull it without logging in.
 - A failing run sends GitHub's usual notification mail. If the end-to-end tests fail, the run keeps their results as the `e2e-results` artifact.
 
 ## License
