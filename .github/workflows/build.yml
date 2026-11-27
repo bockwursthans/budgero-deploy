@@ -96,6 +96,10 @@ jobs:
         working-directory: ${{ env.SOURCE_DIR }}
         run: |
           pnpm install --frozen-lockfile
+          # Regenerate the generated files (merges may have kept a stale side).
+          jq -r '.generated // [] | .[].command' ../deploy.json | while read -r command; do
+            echo "+ $command"; bash -c "$command" < /dev/null
+          done
           pnpm run build:core
           pnpm run build:runtime
           pnpm run type-check:all

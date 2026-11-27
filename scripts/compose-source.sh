@@ -2,10 +2,13 @@
 # Puts the source to build into DIR: the upstream base (the latest release, or
 # the ref in deploy.json) with every feature branch of the fork merged in.
 # Fails when a feature branch doesn't merge cleanly, so nothing is built.
+# Conflicts in the generated files listed under "generated" in deploy.json are
+# not real conflicts: one side is kept, and the workflow regenerates the files.
 #
 # Usage: compose-source.sh CONFIG DIR
-# Writes base, base_sha, source_sha, source_short, features and key to $GITHUB_OUTPUT
-# (or stdout); key changes exactly when the base or a feature branch moves.
+# Writes base, base_sha, source_sha, source_short, features and key to
+# $GITHUB_OUTPUT (or stdout); key changes exactly when the base or a feature
+# branch moves.
 set -euo pipefail
 
 config="$1"
@@ -16,6 +19,7 @@ upstream="$(jq -r '.upstream' "$config")"
 fork="$(jq -r '.fork' "$config")"
 base="$(jq -r '.base' "$config")"
 mapfile -t features < <(jq -r '.features[]' "$config")
+mapfile -t generated < <(jq -r '.generated // [] | .[].path' "$config")
 
 if [ "$base" = "latest-release" ]; then
   base="$(gh release view --repo "$upstream" --json tagName --jq '.tagName')"
@@ -31,14 +35,31 @@ refspecs=()
 for feature in "${features[@]}"; do refspecs+=("refs/heads/$feature:refs/remotes/fork/$feature"); done
 git fetch --quiet --filter=blob:none fork "${refspecs[@]}"
 
+is_generated() {
+  local path="$1" candidate
+  for candidate in "${generated[@]}"; do [ "$path" = "$candidate" ] && return 0; done
+  return 1
+}
+
 identity=(-c user.name='budgero-deploy' -c user.email='41898282+github-actions[bot]@users.noreply.github.com')
 picked=()
 for feature in "${features[@]}"; do
   sha="$(git rev-parse "refs/remotes/fork/$feature")"
-  if ! git "${identity[@]}" merge --quiet --no-ff --no-edit -m "Merge $feature" "$sha"; then
-    echo "::error::$feature ($sha) does not merge cleanly onto $base"
-    git merge --abort || true
-    exit 1
+  message="Merge $feature"
+  if ! git "${identity[@]}" merge --quiet --no-ff --no-edit -m "$message" "$sha"; then
+    mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
+    real=()
+    for path in "${conflicts[@]}"; do is_generated "$path" || real+=("$path"); done
+    if [ "${#conflicts[@]}" -eq 0 ] || [ "${#real[@]}" -gt 0 ]; then
+      echo "::error::$feature ($sha) does not merge cleanly onto $base: ${real[*]:-see the log}"
+      git merge --abort || true
+      exit 1
+    fi
+    # Only generated files conflict: keep ours, the workflow regenerates them.
+    git checkout --ours -- "${conflicts[@]}"
+    git add -- "${conflicts[@]}"
+    git "${identity[@]}" commit --quiet --no-edit -m "$message"
+    echo "::notice::$feature: conflict only in generated files (${conflicts[*]}), they are regenerated"
   fi
   picked+=("$feature@$sha")
 done

@@ -24,6 +24,7 @@ The workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) runs e
 | `base` | `latest-release`, or any tag, branch or commit of `upstream` |
 | `fork` | Repository the feature branches come from |
 | `features` | Branches merged onto the base, in this order |
+| `generated` | Generated files (`path`) and the command that regenerates them; a merge conflict only in these files is not an error, the file is regenerated after the install |
 | `e2e` | Repository with the end-to-end tests |
 | `image` | Image to publish |
 | `channel` | Moving tag a server follows |

@@ -3,6 +3,12 @@
   "base": "latest-release",
   "fork": "bockwursthans/budgero",
   "features": ["feat/household-settlement-pr", "feat/quick-transaction-entry"],
+  "generated": [
+    {
+      "path": "packages/app/src/features/ai/lib/knowledge/knowledge-base.generated.ts",
+      "command": "pnpm --dir packages/app run build:knowledge"
+    }
+  ],
   "e2e": "bockwursthans/budgero-e2e",
   "image": "ghcr.io/bockwursthans/budgero",
   "channel": "deploy"
