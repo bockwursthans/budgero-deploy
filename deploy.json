@@ -2,7 +2,7 @@
   "upstream": "tombadilo-bombadilo/budgero",
   "base": "latest-release",
   "fork": "bockwursthans/budgero",
-  "features": ["feat/household-settlement-pr", "feat/quick-transaction-entry"],
+  "features": ["feat/household-settlement-pr"],
   "generated": [
     {
       "path": "packages/app/src/features/ai/lib/knowledge/knowledge-base.generated.ts",
