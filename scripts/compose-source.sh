@@ -43,8 +43,14 @@ is_generated() {
 
 identity=(-c user.name='budgero-deploy' -c user.email='41898282+github-actions[bot]@users.noreply.github.com')
 picked=()
+upstreamed=0
 for feature in "${features[@]}"; do
   sha="$(git rev-parse "refs/remotes/fork/$feature")"
+  if git merge-base --is-ancestor "$sha" "$base_sha"; then
+    echo "::notice::$feature ($sha) is already part of $base"
+    upstreamed=$((upstreamed + 1))
+    continue
+  fi
   message="Merge $feature"
   if ! git "${identity[@]}" merge --quiet --no-ff --no-edit -m "$message" "$sha"; then
     mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
@@ -67,6 +73,7 @@ done
 key="$(printf '%s\n' "$base_sha" "${picked[@]}" | sha256sum | cut -c1-12)"
 {
   echo "base=$base"
+  echo "all_upstream=$([ "$upstreamed" -eq "${#features[@]}" ] && echo true || echo false)"
   echo "base_sha=$base_sha"
   echo "source_sha=$(git rev-parse HEAD)"
   echo "source_short=$(git rev-parse --short HEAD)"

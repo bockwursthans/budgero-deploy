@@ -14,6 +14,8 @@ The workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) runs e
 4. A self-host binary is built and the end-to-end tests from [bockwursthans/budgero-e2e](https://github.com/bockwursthans/budgero-e2e) run against it.
 5. Only then is the image built from upstream's `selfhost.Dockerfile` and pushed.
 
+Once every feature branch is part of the upstream base (merged and released), the run builds nothing and says so in its summary: switch to the official image and disable the workflow.
+
 ## Configuration
 
 `deploy.json`:

@@ -62,7 +62,10 @@ jobs:
           TAG: ${{ steps.config.outputs.image }}:${{ steps.source.outputs.base }}-${{ steps.source.outputs.key }}
           FORCE: ${{ inputs.force }}
         run: |
-          if [ "$FORCE" != "true" ] && docker manifest inspect "$TAG" > /dev/null 2>&1; then
+          if [ "${{ steps.source.outputs.all_upstream }}" = "true" ]; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+            echo "### Nothing to build: every feature branch is part of ${{ steps.source.outputs.base }}. Use the official image and disable this workflow." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$FORCE" != "true" ] && docker manifest inspect "$TAG" > /dev/null 2>&1; then
             echo "built=true" >> "$GITHUB_OUTPUT"
             echo "Already published: $TAG" >> "$GITHUB_STEP_SUMMARY"
           else
